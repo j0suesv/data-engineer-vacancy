@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
@@ -14,6 +14,7 @@ from pipeline.quality import (
     duplicate_check,
     fk_check,
     membership_check,
+    non_negative_check,
     null_check,
     range_check,
     regex_check,
@@ -86,6 +87,26 @@ def test_row_count_check(orders_df: pl.DataFrame):
     assert check.records_failed == 2
 
 
+def test_non_negative_check_counts_negatives(orders_df: pl.DataFrame):
+    check = non_negative_check(orders_df, "amount", table="orders", stage="silver")
+    assert check.records_checked == 4
+    assert check.records_failed == 1
+
+
+def test_reporter_add_many_extends_buffer(tmp_path: Path):
+    reporter = QualityReporter(path=tmp_path / "dq.parquet")
+    reporter.add_many(
+        [
+            DQCheck("null_check", "t", "a", 10, 1, "bronze"),
+            DQCheck("null_check", "t", "b", 10, 2, "bronze"),
+        ]
+    )
+    reporter.flush()
+    df = pl.read_parquet(tmp_path / "dq.parquet")
+    assert df.height == 2
+    assert df["records_failed"].to_list() == [1, 2]
+
+
 def test_membership_check(orders_df: pl.DataFrame):
     check = membership_check(
         orders_df,
@@ -99,7 +120,7 @@ def test_membership_check(orders_df: pl.DataFrame):
 
 def test_reporter_writes_and_appends(tmp_path: Path):
     path = tmp_path / "dq_report.parquet"
-    ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ts = datetime(2026, 1, 1, tzinfo=UTC)
     reporter = QualityReporter(path=path, executed_at=ts)
     reporter.add(DQCheck("null_check", "t", "c", 100, 5, "bronze"))
     reporter.flush()

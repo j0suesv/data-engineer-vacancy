@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
@@ -152,7 +152,7 @@ class QualityReporter:
         executed_at: datetime | None = None,
     ) -> None:
         self.path = path or (PATHS.quality / DQ_REPORT_FILENAME)
-        self.executed_at = executed_at or datetime.now(timezone.utc)
+        self.executed_at = executed_at or datetime.now(UTC)
         self._buffer: list[DQCheck] = []
 
     def add(self, check: DQCheck) -> None:

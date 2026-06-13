@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import polars as pl
 
@@ -59,7 +59,7 @@ def ingest_table(
 def run_bronze(reporter: QualityReporter | None = None) -> QualityReporter:
     PATHS.ensure()
     reporter = reporter or QualityReporter()
-    ingested_at = reporter.executed_at or datetime.now(timezone.utc)
+    ingested_at = reporter.executed_at or datetime.now(UTC)
 
     for table in SOURCE_TABLES:
         ingest_table(table, reporter=reporter, ingested_at=ingested_at)

@@ -12,6 +12,27 @@ if str(SRC) not in sys.path:
 
 
 @pytest.fixture
+def isolated_paths(tmp_path: Path, monkeypatch):
+    """Redirige todos los `PATHS` del paquete a `tmp_path`. Útil para tests E2E."""
+    from pipeline import bronze, config, gold, io_utils, quality, silver
+
+    raw = tmp_path / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    new_paths = config.Paths(
+        root=tmp_path,
+        raw=raw,
+        bronze=tmp_path / "bronze",
+        silver=tmp_path / "silver",
+        gold=tmp_path / "gold",
+        quality=tmp_path / "quality",
+    )
+    new_paths.ensure()
+    for module in (config, io_utils, quality, bronze, silver, gold):
+        monkeypatch.setattr(module, "PATHS", new_paths, raising=False)
+    return new_paths
+
+
+@pytest.fixture
 def customers_df() -> pl.DataFrame:
     return pl.DataFrame(
         {

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
@@ -12,7 +12,7 @@ from pipeline.quality import QualityReporter
 
 def test_add_ingest_metadata_appends_columns():
     df = pl.DataFrame({"id": [1, 2, 3]})
-    ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ts = datetime(2026, 1, 1, tzinfo=UTC)
     out = add_ingest_metadata(df, source_file="customers.csv", ingested_at=ts)
     assert "_source_file" in out.columns
     assert "_ingested_at" in out.columns
@@ -63,7 +63,7 @@ def test_ingest_table_writes_parquet_and_reports_checks(raw_csv_factory):
             }
         ),
     )
-    ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ts = datetime(2026, 1, 1, tzinfo=UTC)
     reporter = QualityReporter(path=bronze_dir / "dq.parquet", executed_at=ts)
 
     bronze = ingest_table("customers", reporter=reporter, ingested_at=ts)
