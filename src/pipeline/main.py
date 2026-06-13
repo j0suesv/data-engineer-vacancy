@@ -3,7 +3,9 @@ from __future__ import annotations
 import logging
 import sys
 
+from pipeline.bronze import run_bronze
 from pipeline.config import PATHS
+from pipeline.quality import QualityReporter
 
 
 def _configure_logging() -> None:
@@ -19,7 +21,12 @@ def main() -> int:
     PATHS.ensure()
     log = logging.getLogger("pipeline.main")
     log.info("Pipeline iniciado. DATA_ROOT=%s", PATHS.root)
-    log.info("Fase 1 OK — esqueleto montado. Capas Bronze/Silver/Gold pendientes.")
+
+    reporter = QualityReporter()
+    run_bronze(reporter)
+    reporter.flush()
+
+    log.info("Pipeline finalizado. DQ report en %s", reporter.path)
     return 0
 
 
