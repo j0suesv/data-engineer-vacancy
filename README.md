@@ -1,141 +1,204 @@
-# Prueba Tecnica - Ingeniero de Datos
+# Pipeline ETL Medallion — E-commerce Brasileño
 
-## Contexto
+Pipeline de datos que procesa 6 CSVs de e-commerce (clientes, productos, órdenes, items, pagos, reseñas) con la arquitectura **Medallion (Bronze / Silver / Gold)**, observabilidad en cada etapa y cuarentena de registros inválidos.
 
-Una empresa de e-commerce brasilena necesita construir un pipeline de datos que procese informacion de pedidos, clientes, productos, pagos y resenas. Los datos provienen de multiples fuentes CSV y contienen **errores reales**: valores nulos, duplicados, formatos inconsistentes y registros invalidos.
-
-Tu objetivo es disenar e implementar un **ETL con arquitectura medallion (Bronze / Silver / Gold)** que transforme estos datos crudos en tablas analiticas confiables, con **observabilidad en cada etapa** del proceso.
+> Para el enunciado original de la prueba ver el historial de Git (commit inicial).
 
 ---
 
-## Que recibiras
+## Cómo ejecutarlo
 
+### Con Docker (recomendado)
+
+```bash
+docker compose up pipeline    # corre Bronze → Silver → Gold y termina
+docker compose up jupyter     # levanta JupyterLab en http://localhost:8888
 ```
-prueba-tecnica/
-├── README.md              ← Este archivo
-└── data/
-    └── raw/               ← CSVs con los datos crudos
+
+El servicio `pipeline` deposita los Parquet en `./data/{bronze,silver,gold,quality}/` (volumen montado). El servicio `jupyter` arranca sin token y sirve el notebook `pipeline_walkthrough.ipynb`.
+
+Para correr los tests dentro del contenedor:
+
+```bash
+docker compose run --rm pipeline pytest -q
 ```
 
-**Datasets disponibles** (en `data/raw/`):
+### Localmente (sin Docker)
 
-| Archivo | Registros | Descripcion |
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev,notebook]"
+python -m pipeline.main
+pytest -q
+```
+
+Variables de entorno:
+
+| Variable | Default | Descripción |
 |---|---|---|
-| `customers.csv` | ~5,000 | Clientes con nombre, email, ciudad, estado |
-| `products.csv` | ~1,000 | Productos con categoria, precio, peso |
-| `orders.csv` | ~15,000 | Pedidos con status y fechas |
-| `order_items.csv` | ~25,000 | Items por pedido (producto, cantidad, precio) |
-| `payments.csv` | ~15,000 | Pagos asociados a pedidos |
-| `reviews.csv` | ~10,000 | Resenas con score y comentarios |
+| `DATA_ROOT` | `./data` | Raíz de las capas Bronze/Silver/Gold/quality |
 
 ---
 
-## Requerimientos
+## Arquitectura
 
-### Infraestructura
+```
+data/raw/*.csv
+      │
+      ▼   ingesta + metadata (_source_file, _ingested_at)
+┌─────────────┐
+│   BRONZE    │  Parquet 1:1 con raw + DQ: row_count, null, duplicate por PK
+└─────────────┘
+      │
+      ▼   dedupe + normalize + reglas de negocio
+┌─────────────┐    ┌──────────────────────┐
+│   SILVER    │ ─► │ silver/*_rejects.pq  │ cuarentena con reject_reason
+└─────────────┘    └──────────────────────┘
+      │              DQ: row_count, reject:<reason>, null/duplicate post-clean
+      ▼
+┌─────────────┐
+│    GOLD     │  4 tablas analíticas + DQ: row_count, null, non_negative
+└─────────────┘
+      │
+      ▼
+data/quality/dq_report.parquet   (DQ acumulado de las 3 etapas)
+```
 
-- **Docker obligatorio**: tu solucion debe ejecutarse con `docker compose up` (o `docker-compose up`).
-- El evaluador no instalara dependencias locales. Todo debe correr dentro de contenedores.
-- Lenguaje: **Python**.
-- Puedes usar las librerias que consideres necesarias (Polars, Pandas, DuckDB, etc.), justifica tu eleccion.
+### Tablas Gold
 
-### Arquitectura Medallion
-
-Implementa un pipeline ETL con 3 capas:
-
-#### Capa Bronze (Raw)
-- Ingesta de los CSVs tal cual, sin transformaciones de negocio.
-- Almacena en formato **Parquet**.
-- Agrega metadata de ingesta: `_source_file`, `_ingested_at`.
-
-#### Capa Silver (Clean)
-- Limpieza y normalizacion de datos.
-- Manejo de:
-  - Valores nulos (decide una estrategia por columna)
-  - Registros duplicados
-  - Valores fuera de rango (precios negativos, scores invalidos, etc.)
-  - Formatos inconsistentes (status en mayusculas/minusculas, etc.)
-  - Validacion de integridad referencial (ej: orders con customer_id que no existe)
-- Resultado en formato **Parquet**.
-
-#### Capa Gold (Analytics)
-Construye al menos **3 tablas analiticas**. Ejemplos sugeridos (puedes proponer otras):
-
-1. **`gold_sales_by_state`**: Revenue, cantidad de pedidos y ticket promedio por estado.
-2. **`gold_product_performance`**: Top productos por ventas, score promedio, tasa de devolucion.
-3. **`gold_customer_segments`**: Segmentacion de clientes por frecuencia de compra y gasto total (RFM simplificado).
-4. **`gold_monthly_kpis`**: KPIs mensuales (revenue, ordenes, cancelaciones, score promedio).
-
-### Observabilidad y Calidad de Datos (IMPORTANTE)
-
-Este es un punto clave de la evaluacion. En **cada etapa** del pipeline (Bronze, Silver, Gold) debes generar **tablas o reportes de calidad** que permitan responder:
-
-- ¿Cuantos registros entraron vs cuantos salieron?
-- ¿Cuantos nulos hay por columna?
-- ¿Cuantos duplicados se detectaron y eliminaron?
-- ¿Cuantos registros fueron descartados y por que?
-- ¿Cuantos registros con integridad referencial rota?
-
-**Formato esperado**: tablas de calidad (Parquet, CSV, o en una base DuckDB) que el evaluador pueda consultar. Ejemplo:
-
-| check_name | table | column | records_checked | records_failed | pct_failed | stage | executed_at |
-|---|---|---|---|---|---|---|---|
-| null_check | customers | email | 5000 | 150 | 3.0 | bronze | 2024-01-15 10:30:00 |
-| duplicate_check | orders | order_id | 15000 | 75 | 0.5 | bronze | 2024-01-15 10:30:00 |
-| range_check | products | price | 1000 | 20 | 2.0 | silver | 2024-01-15 10:31:00 |
-
-### Tests
-
-- Incluye al menos **tests unitarios** para las funciones de transformacion mas criticas.
-- Usa `pytest`.
-
-### Jupyter Notebook (recomendado)
-
-Se recomienda incluir un **Jupyter Notebook** que evidencie el paso a paso del pipeline:
-- Mostrar los datos crudos y los problemas detectados.
-- Mostrar las transformaciones aplicadas en cada capa.
-- Visualizar las tablas de calidad y los registros descartados.
-- Consultar las tablas Gold finales.
-
-Esto permite al evaluador seguir tu razonamiento y ver los resultados de forma interactiva.
-
-### Documentacion
-
-- Un `README.md` en tu solucion explicando:
-  - Decisiones de diseno (por que elegiste X libreria, Y estrategia de limpieza).
-  - Diagrama o descripcion del flujo de datos.
-  - Como ejecutar el proyecto.
-  - Que mejorarias si tuvieras mas tiempo.
+| Tabla | Granularidad | Métricas |
+|---|---|---|
+| `gold_sales_by_state` | `state` | `revenue`, `n_orders`, `avg_ticket` (solo `delivered`) |
+| `gold_product_performance` | `product_id` | `revenue`, `units_sold`, `avg_score`, `cancel_rate` |
+| `gold_customer_segments` | `customer_id` | RFM: `recency_days`, `frequency`, `monetary`, `r/f/m_score`, `rfm_score`, `segment` (`Champions`/`Loyal`/`At Risk`/`Lost`) |
+| `gold_monthly_kpis` | `year_month` | `revenue`, `n_orders`, `n_cancellations`, `avg_review_score` |
 
 ---
 
-## Entregables
+## Decisiones de diseño
 
-1. Repositorio Git (puede ser GitHub, GitLab o un .zip con historial de commits).
-2. `docker-compose.yml` funcional.
-3. Pipeline ejecutable con un solo comando.
-4. Tablas de calidad/observabilidad consultables.
-5. Tests.
-6. Documentacion.
-7. Jupyter Notebook mostrando el paso a paso.
+### Stack: Polars + DuckDB + PyArrow
+
+- **Polars** para todas las transformaciones (Bronze, Silver, Gold). Razones: expresiones type-safe, lazy evaluation opcional, escritura nativa de Parquet, rendimiento muy superior a Pandas en este volumen (~70k filas totales). Las APIs son declarativas, lo que facilita auditar la lógica de limpieza.
+- **DuckDB** para consultas SQL ad-hoc en el notebook sobre los Parquet. Permite mostrar el mismo dato desde dos paradigmas (DataFrame y SQL) sin volver a cargar.
+- **PyArrow** como motor Parquet por debajo.
+
+No se usó Pandas para evitar coerción implícita de tipos y `apply` lentos.
+
+### Cuarentena en `*_rejects.parquet`
+
+Cada tabla Silver tiene su par `silver/<tabla>_rejects.parquet` con todos los registros descartados + una columna `reject_reason`. Esto da:
+
+- **Trazabilidad completa**: ningún registro se pierde silenciosamente.
+- **Auditoría**: el evaluador puede inspeccionar exactamente qué se descartó y por qué.
+- **Iteración rápida**: si una regla está demasiado agresiva, se ve al instante revisando los rejects.
+
+### Reglas de Silver (resumen)
+
+| Tabla | Rechazos | Normalizaciones |
+|---|---|---|
+| `customers` | email no matchea regex; state ∉ 27 siglas BR; duplicados PK | trim + lowercase email, trim + uppercase state, parsea `created_at` |
+| `products` | `price ≤ 0`; duplicados PK | `category` null → `'unknown'` |
+| `orders` | status ∉ set válido; `order_date` null; FK rota a customers; duplicados PK | lowercase + trim status, parsea las 3 fechas |
+| `order_items` | `quantity ≤ 0`; `unit_price` null; FK rota a orders/products | — |
+| `payments` | `payment_type` ∉ set válido (descarta `bitcoin`); `amount ≤ 0`; FK rota a orders | lowercase + trim payment_type |
+| `reviews` | score ∉ [1,5]; FK rota a orders; duplicados PK | parsea `created_at`, mantiene `title`/`comment` nulos |
+
+Los valores válidos (`VALID_ORDER_STATUS`, `VALID_PAYMENT_TYPES`, `VALID_BRAZIL_STATES`, etc.) viven en `src/pipeline/config.py` — no hay magic strings dispersas.
+
+### DQ Report único y acumulado
+
+`data/quality/dq_report.parquet` con schema fijo:
+
+```
+check_name | table | column | records_checked | records_failed | pct_failed | stage | executed_at
+```
+
+Una sola tabla para los 3 stages permite responder en una sola query: *"¿cuál es la columna con peor calidad de todo el pipeline?"*. El `executed_at` se inyecta a nivel del `QualityReporter` (no se llama `datetime.now()` dentro de funciones puras) para que los tests sean deterministas.
+
+### Funciones puras + orquestadores aislados
+
+Cada capa expone:
+- `silver_<tabla>(bronze_df, ...) → (silver_df, rejects_df)`: pura, testeable sin IO.
+- `run_<capa>(reporter)`: orquesta IO + DQ.
+
+Esta separación facilita testear la lógica sin tocar el filesystem y reusar las funciones desde un notebook o un job de Spark/Dask si fuera necesario.
 
 ---
 
-## Criterios de Evaluacion
+## Estructura del repo
 
-| Criterio | Peso |
-|---|---|
-| Arquitectura y diseno del pipeline | 25% |
-| Calidad del codigo (legibilidad, modularidad, buenas practicas) | 20% |
-| Observabilidad y data quality | 15% |
-| Transformaciones y logica de negocio | 25% |
-| Tests | 10% |
-| Documentacion y decisiones de diseño | 5% |
+```
+.
+├── Dockerfile, docker-compose.yml, pyproject.toml
+├── src/pipeline/
+│   ├── config.py        # PATHS, constantes (regex, sets válidos)
+│   ├── io_utils.py      # read_csv, read/write_parquet
+│   ├── quality.py       # DQCheck + primitivas + QualityReporter
+│   ├── bronze.py        # ingesta raw → bronze
+│   ├── silver.py        # limpieza → silver + rejects
+│   ├── gold.py          # agregaciones → 4 tablas analíticas
+│   └── main.py          # orquestador end-to-end
+├── tests/               # 39 tests: unitarios + integración E2E
+│   ├── conftest.py      # fixtures + isolated_paths
+│   ├── test_quality.py, test_bronze.py, test_silver.py, test_gold.py
+│   └── test_pipeline.py # E2E con CSVs sintéticos
+├── notebooks/
+│   ├── pipeline_walkthrough.ipynb   # walkthrough ejecutado
+│   └── _build_walkthrough.py        # generador reproducible del notebook
+└── data/
+    ├── raw/             # CSVs originales
+    ├── bronze/          # *.parquet
+    ├── silver/          # *.parquet + *_rejects.parquet
+    ├── gold/            # gold_*.parquet
+    └── quality/         # dq_report.parquet
+```
 
 ---
 
-## Restricciones
+## Tests
 
-- **No uses herramientas no-code** (Airbyte, Fivetran, etc.). El objetivo es ver tu codigo.
-- **No uses IA generativa** para resolver la prueba completa. Puedes usarla como apoyo puntual, pero debes poder explicar cada decision en una entrevista tecnica posterior.
+```bash
+pytest -q     # 39 tests, ~0.25s
+```
 
+| Archivo | Tests | Cubre |
+|---|---|---|
+| `test_quality.py` | 17 | cada primitiva DQ, `_pct`, `QualityReporter` (add/add_many/flush/append/empty), schema invariante |
+| `test_bronze.py` | 2 | metadata de ingesta + escritura Parquet + emisión DQ |
+| `test_silver.py` | 10 | `_split` con masks que contienen nulls, `_split_by_fk`, cada función `silver_<tabla>` |
+| `test_gold.py` | 6 | invariantes de agregación (sum total = sum por estado), no-negatividad, segmentos RFM válidos |
+| `test_pipeline.py` | 4 | **E2E**: corre las 3 capas sobre CSVs sintéticos vía la fixture `isolated_paths`; valida invariante `bronze = silver + rejects + duplicados` por tabla |
+
+Linter: `ruff check src tests` (configurado en `pyproject.toml` con `E, F, I, UP, B, SIM`).
+
+---
+
+## Observabilidad: cómo consultar la calidad
+
+```python
+import polars as pl
+dq = pl.read_parquet("data/quality/dq_report.parquet")
+
+# ¿Qué tabla tiene la peor tasa de fallas en Silver?
+dq.filter(pl.col("stage") == "silver").sort("pct_failed", descending=True).head(5)
+
+# ¿Cuántos registros se descartaron por razón en Silver?
+dq.filter(pl.col("check_name").str.starts_with("reject:")).select(
+    "table", "check_name", "records_failed", "pct_failed"
+)
+```
+
+El notebook `pipeline_walkthrough.ipynb` muestra estas consultas con gráficos.
+
+---
+
+## Mejoras con más tiempo
+
+- **Orquestador**: hoy `main.py` corre las capas en serie. Migrar a Prefect/Dagster permitiría reintentos, scheduling, lineage visual y backfills selectivos por capa.
+- **Tests de propiedad** con Hypothesis sobre las funciones `silver_<tabla>` para generar DataFrames aleatorios con shapes válidos y verificar invariantes (ej: ningún registro aparece simultáneamente en silver y rejects).
+- **DQ con umbrales y alertas**: hoy se persiste el reporte; faltaría una capa que falle el pipeline si `pct_failed > X%` en checks críticos (ej: FK customers > 10%). Great Expectations o Soda Core encajan acá.
+- **Schema registry / contracts**: validar el schema de los CSVs con Pandera o Pydantic antes de Bronze para detectar drift de la fuente.
+- **Particionamiento**: hoy Bronze/Silver/Gold son un único Parquet por tabla. Para datasets reales convendría particionar por `year_month` para queries selectivas baratas.
+- **CDC / incrementalidad**: hoy todo es full-refresh; un Bronze idempotente con `_ingested_at` + watermark permitiría incrementales.
+- **Métricas Gold adicionales**: cohort analysis de retención, LTV por segmento RFM, contribución de freight al revenue.
