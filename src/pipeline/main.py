@@ -6,6 +6,7 @@ import sys
 from pipeline.bronze import run_bronze
 from pipeline.config import PATHS
 from pipeline.quality import QualityReporter
+from pipeline.silver import run_silver
 
 
 def _configure_logging() -> None:
@@ -24,6 +25,7 @@ def main() -> int:
 
     reporter = QualityReporter()
     run_bronze(reporter)
+    run_silver(reporter)
     reporter.flush()
 
     log.info("Pipeline finalizado. DQ report en %s", reporter.path)
