@@ -131,6 +131,18 @@ def membership_check(
     return DQCheck("membership_check", table, column, non_null.height, failed, stage)
 
 
+def non_negative_check(
+    df: pl.DataFrame,
+    column: str,
+    *,
+    table: str,
+    stage: Stage,
+) -> DQCheck:
+    non_null = df.filter(pl.col(column).is_not_null())
+    failed = non_null.filter(pl.col(column) < 0).height
+    return DQCheck("non_negative_check", table, column, non_null.height, failed, stage)
+
+
 class QualityReporter:
     """Acumula DQCheck en memoria y los persiste en `dq_report.parquet` (append)."""
 

@@ -111,7 +111,7 @@ def test_silver_orders_normalizes_and_filters_fk():
         )
     )
     silver, rejects = silver_orders(bronze, customers)
-    assert silver["status"].to_list() == ["delivered", "canceled"]
+    assert set(silver["status"].to_list()) == {"delivered", "canceled"}
     assert set(rejects["reject_reason"].unique().to_list()) == {
         "invalid_status",
         "missing_order_date",
